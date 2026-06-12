@@ -15,6 +15,7 @@
   (:require [babashka.pods :as pods]
             [babashka.fs :as fs]
             [clojure.edn :as edn]
+            [clojure.pprint :as pp]
             [clojure.string :as str]
             [ol.bb-tasks.util :as util]))
 
@@ -175,6 +176,116 @@
     (str github-repo "/blob/" git-branch "/" rel
          "#L" (:row v) "-L" (:end-row v))))
 
+;; -- API indexes --------------------------------------------------------------
+
+(defn- build-api-index
+  [component version kept-ns-defs vars-by-ns]
+  {:api-index/version 1
+   :component component
+   :version version
+   :namespaces
+   (into (sorted-map)
+         (for [ns-def (sort-by :name kept-ns-defs)
+               :let [ns-sym (:name ns-def)
+                     ns-name (str ns-sym)
+                     vars (get vars-by-ns ns-sym)]]
+           [ns-name
+            {:page (str "api/" (ns->slug ns-sym) ".adoc")
+             :vars (into (sorted-map)
+                         (for [v (sort-by :name vars)]
+                           [(str (:name v)) (var->anchor (:name v))]))}]))})
+
+(defn- normalize-api-index
+  [api-index source]
+  (when-not (map? api-index)
+    (throw (ex-info "API index must be an EDN map"
+                    {:source source
+                     :api-index api-index})))
+  (when-not (= 1 (:api-index/version api-index))
+    (throw (ex-info "Unsupported API index version"
+                    {:source source
+                     :api-index/version (:api-index/version api-index)})))
+  (when-not (string? (:component api-index))
+    (throw (ex-info "API index is missing string :component"
+                    {:source source})))
+  (when-not (map? (:namespaces api-index))
+    (throw (ex-info "API index is missing map :namespaces"
+                    {:source source
+                     :component (:component api-index)})))
+  (assoc api-index
+         :namespace-prefixes (vec (or (:namespace-prefixes api-index)
+                                      [(:component api-index)]))
+         :source source))
+
+(defn- many
+  [x]
+  (cond
+    (nil? x) []
+    (sequential? x) x
+    :else [x]))
+
+(defn- resolve-input-path
+  [project-root path]
+  (let [file (java.io.File. (str path))]
+    (str (if (.isAbsolute file)
+           file
+           (fs/path project-root path)))))
+
+(defn- load-api-index
+  [project-root path]
+  (let [path (resolve-input-path project-root path)]
+    (when-not (fs/exists? path)
+      (throw (ex-info "External API index path does not exist"
+                      {:path path})))
+    (normalize-api-index (edn/read-string (slurp path)) path)))
+
+(defn- load-external-api-indexes
+  [project-root opts]
+  (vec
+   (concat
+    (map #(normalize-api-index % "opts/:external-api-indexes")
+         (many (:external-api-indexes opts)))
+    (map #(load-api-index project-root %)
+         (many (:external-api-index-paths opts))))))
+
+(defn- write-edn!
+  [path data]
+  (spit path
+        (with-out-str
+          (binding [*print-namespace-maps* false]
+            (pp/pprint data)))))
+
+(defn- xref-version-prefix
+  [version]
+  (when (and (string? version)
+             (not (str/blank? version)))
+    (str version "@")))
+
+(defn- external-api-xref
+  [api-index page anchor ref-text]
+  (str "xref:"
+       (xref-version-prefix (:version api-index))
+       (:component api-index)
+       "::"
+       page
+       (when anchor (str "#" anchor))
+       "[`" ref-text "`]"))
+
+(defn- external-prefix-match?
+  [api-index ns-name]
+  (some (fn [prefix]
+          (or (= ns-name prefix)
+              (str/starts-with? ns-name (str prefix "."))))
+        (or (:namespace-prefixes api-index)
+            [(:component api-index)])))
+
+(defn- external-index-for-ns
+  [external-api-indexes ns-name]
+  (or (some #(when (contains? (:namespaces %) ns-name) %)
+            external-api-indexes)
+      (some #(when (external-prefix-match? % ns-name) %)
+            external-api-indexes)))
+
 ;; -- Docstring processing -----------------------------------------------------
 
 (defn- convert-fenced-code-blocks
@@ -265,40 +376,110 @@
                 :else
                 (recur (inc idx) in-listing? (conj out line)))))))))
 
+(defn- unresolved-wikilink!
+  [message data]
+  (throw (ex-info message data)))
+
+(defn- fallback-or-throw
+  [ref-text current-ns xref-ctx]
+  (if (:fail-on-unresolved-wikilinks? xref-ctx)
+    (unresolved-wikilink! "Unresolved API wikilink"
+                          {:ref ref-text
+                           :current-ns current-ns})
+    (str "`" ref-text "`")))
+
+(defn- resolve-external-namespace-ref
+  [api-index ns-name ref-text]
+  (if-let [entry (get-in api-index [:namespaces ns-name])]
+    (external-api-xref api-index (:page entry) nil ref-text)
+    (unresolved-wikilink! "Unresolved external API namespace wikilink"
+                          {:ref ref-text
+                           :namespace ns-name
+                           :component (:component api-index)
+                           :source (:source api-index)})))
+
+(defn- resolve-external-var-ref
+  [api-index ns-name var-name ref-text]
+  (if-let [entry (get-in api-index [:namespaces ns-name])]
+    (if-let [anchor (get-in entry [:vars var-name])]
+      (external-api-xref api-index (:page entry) anchor ref-text)
+      (unresolved-wikilink! "Unresolved external API var wikilink"
+                            {:ref ref-text
+                             :namespace ns-name
+                             :var var-name
+                             :component (:component api-index)
+                             :source (:source api-index)}))
+    (unresolved-wikilink! "Unresolved external API namespace wikilink"
+                          {:ref ref-text
+                           :namespace ns-name
+                           :component (:component api-index)
+                           :source (:source api-index)})))
+
 (defn- resolve-var-references
   "Resolve [[var-name]] wikilink patterns to AsciiDoc xrefs."
-  [s current-ns all-vars-by-ns all-ns-names]
-  (if (nil? s) ""
-      (let [var-index (reduce (fn [idx [ns-sym vars]]
-                                (reduce (fn [idx2 v]
-                                          (update idx2 (str (:name v)) (fnil conj #{}) ns-sym))
-                                        idx vars))
-                              {} all-vars-by-ns)
-            ns-name-set (set (map str all-ns-names))
-            resolve-ref (fn [ref-text]
-                          (cond
-                            ;; Qualified: ns/var
-                            (str/includes? ref-text "/")
-                            (let [[ns-part var-part] (str/split ref-text #"/" 2)
-                                  ns-sym (symbol ns-part)]
-                              (if (contains? all-vars-by-ns ns-sym)
-                                (str "xref:api/" (ns->slug ns-sym) ".adoc#" (var->anchor var-part)
-                                     "[`" ref-text "`]")
-                                (str "`" ref-text "`")))
-                            ;; Namespace reference
-                            (contains? ns-name-set ref-text)
-                            (str "xref:api/" (ns->slug (symbol ref-text)) ".adoc[`" ref-text "`]")
-                            ;; Same-namespace var
-                            (contains? var-index ref-text)
-                            (let [nses (get var-index ref-text)]
-                              (if (contains? nses current-ns)
-                                (str "<<" (var->anchor ref-text) ",`" ref-text "`>>")
-                                (let [target-ns (first nses)]
-                                  (str "xref:api/" (ns->slug target-ns) ".adoc#" (var->anchor ref-text)
-                                       "[`" ref-text "`]"))))
-                            :else (str "`" ref-text "`")))]
-        (-> s
-            (str/replace #"\[\[([^\]]+)\]\]" (fn [[_ ref]] (resolve-ref ref)))))))
+  ([s current-ns all-vars-by-ns all-ns-names]
+   (resolve-var-references s current-ns all-vars-by-ns all-ns-names {}))
+  ([s current-ns all-vars-by-ns all-ns-names xref-ctx]
+   (if (nil? s) ""
+       (let [var-index (reduce (fn [idx [ns-sym vars]]
+                                 (reduce (fn [idx2 v]
+                                           (update idx2 (str (:name v)) (fnil conj #{}) ns-sym))
+                                         idx vars))
+                               {} all-vars-by-ns)
+             local-vars-by-ns (into {}
+                                    (map (fn [[ns-sym vars]]
+                                           [ns-sym (set (map #(str (:name %)) vars))])
+                                         all-vars-by-ns))
+             ns-name-set (set (map str all-ns-names))
+             external-api-indexes (:external-api-indexes xref-ctx)
+             resolve-ref (fn [ref-text]
+                           (cond
+                             ;; Qualified: ns/var
+                             (str/includes? ref-text "/")
+                             (let [[ns-part var-part] (str/split ref-text #"/" 2)
+                                   ns-sym (symbol ns-part)]
+                               (cond
+                                 (contains? ns-name-set ns-part)
+                                 (if (contains? (get local-vars-by-ns ns-sym #{}) var-part)
+                                   (str "xref:api/" (ns->slug ns-sym) ".adoc#" (var->anchor var-part)
+                                        "[`" ref-text "`]")
+                                   (unresolved-wikilink! "Unresolved local API var wikilink"
+                                                         {:ref ref-text
+                                                          :namespace ns-part
+                                                          :var var-part
+                                                          :current-ns current-ns}))
+
+                                 (external-index-for-ns external-api-indexes ns-part)
+                                 (resolve-external-var-ref (external-index-for-ns external-api-indexes ns-part)
+                                                           ns-part
+                                                           var-part
+                                                           ref-text)
+
+                                 :else
+                                 (fallback-or-throw ref-text current-ns xref-ctx)))
+
+                             ;; Namespace reference
+                             (contains? ns-name-set ref-text)
+                             (str "xref:api/" (ns->slug (symbol ref-text)) ".adoc[`" ref-text "`]")
+
+                             (external-index-for-ns external-api-indexes ref-text)
+                             (resolve-external-namespace-ref (external-index-for-ns external-api-indexes ref-text)
+                                                             ref-text
+                                                             ref-text)
+
+                             ;; Same-namespace var
+                             (contains? var-index ref-text)
+                             (let [nses (get var-index ref-text)]
+                               (if (contains? nses current-ns)
+                                 (str "<<" (var->anchor ref-text) ",`" ref-text "`>>")
+                                 (let [target-ns (first (sort-by str nses))]
+                                   (str "xref:api/" (ns->slug target-ns) ".adoc#" (var->anchor ref-text)
+                                        "[`" ref-text "`]"))))
+
+                             :else
+                             (fallback-or-throw ref-text current-ns xref-ctx)))]
+         (-> s
+             (str/replace #"\[\[([^\]]+)\]\]" (fn [[_ ref]] (resolve-ref ref))))))))
 
 (defn- convert-md-headings
   "Convert markdown headings (## Foo) to AsciiDoc (=== Foo).
@@ -311,13 +492,16 @@
           (str/replace #"(?m)^## " "==== ")
           (str/replace #"(?m)^# " "=== "))))
 
-(defn- process-docstring [s current-ns all-vars-by-ns all-ns-names]
-  (-> s
-      (convert-fenced-code-blocks)
-      (convert-md-tables)
-      (convert-md-headings)
-      (resolve-var-references current-ns all-vars-by-ns all-ns-names)
-      (str/replace #"(?m)^  " "")))
+(defn- process-docstring
+  ([s current-ns all-vars-by-ns all-ns-names]
+   (process-docstring s current-ns all-vars-by-ns all-ns-names {}))
+  ([s current-ns all-vars-by-ns all-ns-names xref-ctx]
+   (-> s
+       (convert-fenced-code-blocks)
+       (convert-md-tables)
+       (convert-md-headings)
+       (resolve-var-references current-ns all-vars-by-ns all-ns-names xref-ctx)
+       (str/replace #"(?m)^  " ""))))
 
 ;; -- AsciiDoc rendering -------------------------------------------------------
 
@@ -352,9 +536,11 @@
       (str "_" (str/join " | " parts) "_"))))
 
 (defn- variant-doc-str
-  [variant current-ns vars-by-ns kept-ns-defs]
-  (when-let [doc (:doc variant)]
-    (process-docstring doc current-ns vars-by-ns (map :name kept-ns-defs))))
+  ([variant current-ns vars-by-ns kept-ns-defs]
+   (variant-doc-str variant current-ns vars-by-ns kept-ns-defs {}))
+  ([variant current-ns vars-by-ns kept-ns-defs xref-ctx]
+   (when-let [doc (:doc variant)]
+     (process-docstring doc current-ns vars-by-ns (map :name kept-ns-defs) xref-ctx))))
 
 (defn- source-links
   [variant-group github-repo git-branch project-root]
@@ -388,7 +574,7 @@
     (str "_platforms: " (platform-label platforms) "_")))
 
 (defn- render-entry-variant-group
-  [heading-level heading name-str variant current-ns vars-by-ns kept-ns-defs github-repo git-branch project-root]
+  [heading-level heading name-str variant current-ns vars-by-ns kept-ns-defs github-repo git-branch project-root xref-ctx]
   (str/join "\n"
             (filterv some?
                      [(when heading
@@ -398,99 +584,111 @@
                       ""
                       (render-arglists-block name-str (:arglist-strs variant))
                       ""
-                      (variant-doc-str variant current-ns vars-by-ns kept-ns-defs)
+                      (variant-doc-str variant current-ns vars-by-ns kept-ns-defs xref-ctx)
                       ""
                       (render-source-links variant github-repo git-branch project-root)])))
 
-(defn- render-var-entry [v current-ns vars-by-ns kept-ns-defs github-repo git-branch project-root]
-  (let [anchor (var->anchor (str (:name v)))
-        name-str (str (:name v))
-        meta-line (render-meta-line v)
-        variant-groups (or (:variant-groups v) [(assoc v :variants [v] :platforms (sort-platforms [(:lang v)]))])
-        body (if (= 1 (count variant-groups))
-               (render-entry-variant-group nil nil name-str (first variant-groups)
-                                           current-ns vars-by-ns kept-ns-defs github-repo git-branch project-root)
-               (str/join "\n\n"
-                         (map #(render-entry-variant-group "===" (platform-label (:platforms %)) name-str %
-                                                           current-ns vars-by-ns kept-ns-defs github-repo git-branch project-root)
-                              variant-groups)))]
-    (str/join "\n"
-              (filterv some?
-                       [(str "[#" anchor "]")
-                        (str "== " name-str)
-                        ""
-                        meta-line
-                        ""
-                        body]))))
+(defn- render-var-entry
+  ([v current-ns vars-by-ns kept-ns-defs github-repo git-branch project-root]
+   (render-var-entry v current-ns vars-by-ns kept-ns-defs github-repo git-branch project-root {}))
+  ([v current-ns vars-by-ns kept-ns-defs github-repo git-branch project-root xref-ctx]
+   (let [anchor (var->anchor (str (:name v)))
+         name-str (str (:name v))
+         meta-line (render-meta-line v)
+         variant-groups (or (:variant-groups v) [(assoc v :variants [v] :platforms (sort-platforms [(:lang v)]))])
+         body (if (= 1 (count variant-groups))
+                (render-entry-variant-group nil nil name-str (first variant-groups)
+                                            current-ns vars-by-ns kept-ns-defs github-repo git-branch project-root xref-ctx)
+                (str/join "\n\n"
+                          (map #(render-entry-variant-group "===" (platform-label (:platforms %)) name-str %
+                                                            current-ns vars-by-ns kept-ns-defs github-repo git-branch project-root xref-ctx)
+                               variant-groups)))]
+     (str/join "\n"
+               (filterv some?
+                        [(str "[#" anchor "]")
+                         (str "== " name-str)
+                         ""
+                         meta-line
+                         ""
+                         body])))))
 
-(defn- render-protocol-member [m vars-by-ns kept-ns-defs]
-  (let [anchor (var->anchor (str (:name m)))
-        name-str (str (:name m))
-        arglists (:arglist-strs m)
-        doc-str (when (:doc m)
-                  (process-docstring (:doc m) (:ns m) vars-by-ns (map :name kept-ns-defs)))]
-    (str/join "\n"
-              (filterv some?
-                       [(str "[#" anchor "]")
-                        (str "=== " name-str)
-                        ""
-                        (render-arglists-block name-str arglists)
-                        ""
-                        doc-str]))))
+(defn- render-protocol-member
+  ([m vars-by-ns kept-ns-defs]
+   (render-protocol-member m vars-by-ns kept-ns-defs {}))
+  ([m vars-by-ns kept-ns-defs xref-ctx]
+   (let [anchor (var->anchor (str (:name m)))
+         name-str (str (:name m))
+         arglists (:arglist-strs m)
+         doc-str (when (:doc m)
+                   (process-docstring (:doc m) (:ns m) vars-by-ns (map :name kept-ns-defs) xref-ctx))]
+     (str/join "\n"
+               (filterv some?
+                        [(str "[#" anchor "]")
+                         (str "=== " name-str)
+                         ""
+                         (render-arglists-block name-str arglists)
+                         ""
+                         doc-str])))))
 
-(defn- render-protocol-entry [v current-ns vars-by-ns kept-ns-defs github-repo git-branch project-root]
-  (let [anchor (var->anchor (str (:name v)))
-        name-str (str (:name v))
-        doc-str (when (:doc v)
-                  (process-docstring (:doc v) current-ns vars-by-ns (map :name kept-ns-defs)))
-        meta-line "_protocol_"
-        src-link (str "[.api-source]\nlink:" (source-url github-repo git-branch project-root v) "[source,window=_blank]")
-        members-str (when (seq (:members v))
-                      (str/join "\n\n'''\n\n"
-                                (map #(render-protocol-member % vars-by-ns kept-ns-defs) (:members v))))]
-    (str/join "\n"
-              (filterv some?
-                       [(str "[#" anchor "]")
-                        (str "== " name-str)
-                        ""
-                        doc-str
-                        ""
-                        meta-line
-                        ""
-                        src-link
-                        ""
-                        (when members-str (str "\n" members-str))]))))
+(defn- render-protocol-entry
+  ([v current-ns vars-by-ns kept-ns-defs github-repo git-branch project-root]
+   (render-protocol-entry v current-ns vars-by-ns kept-ns-defs github-repo git-branch project-root {}))
+  ([v current-ns vars-by-ns kept-ns-defs github-repo git-branch project-root xref-ctx]
+   (let [anchor (var->anchor (str (:name v)))
+         name-str (str (:name v))
+         doc-str (when (:doc v)
+                   (process-docstring (:doc v) current-ns vars-by-ns (map :name kept-ns-defs) xref-ctx))
+         meta-line "_protocol_"
+         src-link (str "[.api-source]\nlink:" (source-url github-repo git-branch project-root v) "[source,window=_blank]")
+         members-str (when (seq (:members v))
+                       (str/join "\n\n'''\n\n"
+                                 (map #(render-protocol-member % vars-by-ns kept-ns-defs xref-ctx) (:members v))))]
+     (str/join "\n"
+               (filterv some?
+                        [(str "[#" anchor "]")
+                         (str "== " name-str)
+                         ""
+                         doc-str
+                         ""
+                         meta-line
+                         ""
+                         src-link
+                         ""
+                         (when members-str (str "\n" members-str))])))))
 
-(defn- render-ns-page [ns-def vars vars-by-ns kept-ns-defs github-repo git-branch project-root]
-  (let [ns-name (str (:name ns-def))
-        grouped (group-protocol-members vars)
-        meta-line (when (get-in ns-def [:meta :added])
-                    (str "_added in " (get-in ns-def [:meta :added]) "_"))
-        variant-groups (or (:variant-groups ns-def) [(assoc ns-def :variants [ns-def] :platforms (sort-platforms [(:lang ns-def)]))])
-        docs-str (if (= 1 (count variant-groups))
-                   (let [variant (first variant-groups)]
-                     (str/join "\n"
-                               (filterv some?
-                                        [(render-platform-line (:platforms variant))
-                                         ""
-                                         (variant-doc-str variant (:name ns-def) vars-by-ns kept-ns-defs)])))
-                   (str/join "\n\n"
-                             (map (fn [variant]
-                                    (str "[discrete]\n=== " (platform-label (:platforms variant)) "\n\n"
-                                         (or (variant-doc-str variant (:name ns-def) vars-by-ns kept-ns-defs)
-                                             "")))
-                                  variant-groups)))
-        entries (map (fn [v]
-                       (if (= :protocol (:kind v))
-                         (render-protocol-entry v (:name ns-def) vars-by-ns kept-ns-defs github-repo git-branch project-root)
-                         (render-var-entry v (:name ns-def) vars-by-ns kept-ns-defs github-repo git-branch project-root)))
-                     grouped)]
-    (str "= " ns-name "\n"
-         (when (not (str/blank? docs-str)) (str "\n" docs-str "\n"))
-         (when meta-line (str "\n" meta-line "\n"))
-         "\n"
-         (str/join "\n\n'''\n\n" entries)
-         "\n")))
+(defn- render-ns-page
+  ([ns-def vars vars-by-ns kept-ns-defs github-repo git-branch project-root]
+   (render-ns-page ns-def vars vars-by-ns kept-ns-defs github-repo git-branch project-root {}))
+  ([ns-def vars vars-by-ns kept-ns-defs github-repo git-branch project-root xref-ctx]
+   (let [ns-name (str (:name ns-def))
+         grouped (group-protocol-members vars)
+         meta-line (when (get-in ns-def [:meta :added])
+                     (str "_added in " (get-in ns-def [:meta :added]) "_"))
+         variant-groups (or (:variant-groups ns-def) [(assoc ns-def :variants [ns-def] :platforms (sort-platforms [(:lang ns-def)]))])
+         docs-str (if (= 1 (count variant-groups))
+                    (let [variant (first variant-groups)]
+                      (str/join "\n"
+                                (filterv some?
+                                         [(render-platform-line (:platforms variant))
+                                          ""
+                                          (variant-doc-str variant (:name ns-def) vars-by-ns kept-ns-defs xref-ctx)])))
+                    (str/join "\n\n"
+                              (map (fn [variant]
+                                     (str "[discrete]\n=== " (platform-label (:platforms variant)) "\n\n"
+                                          (or (variant-doc-str variant (:name ns-def) vars-by-ns kept-ns-defs xref-ctx)
+                                              "")))
+                                   variant-groups)))
+         entries (map (fn [v]
+                        (if (= :protocol (:kind v))
+                          (render-protocol-entry v (:name ns-def) vars-by-ns kept-ns-defs github-repo git-branch project-root xref-ctx)
+                          (render-var-entry v (:name ns-def) vars-by-ns kept-ns-defs github-repo git-branch project-root xref-ctx)))
+                      grouped)]
+     (str "= " ns-name "\n"
+          (when (not (str/blank? docs-str)) (str "\n" docs-str "\n"))
+          (when meta-line (str "\n" meta-line "\n"))
+          "\n"
+          (str/join "\n\n'''\n\n" entries)
+          "\n"))))
 
 ;; -- Nav rendering (hierarchical) ---------------------------------------------
 
@@ -609,28 +807,84 @@
            rows "\n\n"
            "|===\n"))))
 
+;; -- Antora config ------------------------------------------------------------
+
+(defn- parse-simple-yaml
+  "Parse simple top-level `key: value` pairs from YAML."
+  [text]
+  (reduce
+   (fn [acc raw-line]
+     (let [line (str/trim raw-line)]
+       (cond
+         (or (str/blank? line)
+             (str/starts-with? line "#")
+             (str/starts-with? line "---"))
+         acc
+
+         :else
+         (if-let [[_ key raw-value] (re-matches #"([A-Za-z0-9_-]+):\s*(.*)" line)]
+           (let [value (cond
+                         (or (= raw-value "true") (= raw-value "false"))
+                         (= raw-value "true")
+
+                         (and (str/starts-with? raw-value "'")
+                              (str/ends-with? raw-value "'")
+                              (>= (count raw-value) 2))
+                         (subs raw-value 1 (dec (count raw-value)))
+
+                         (and (str/starts-with? raw-value "\"")
+                              (str/ends-with? raw-value "\"")
+                              (>= (count raw-value) 2))
+                         (subs raw-value 1 (dec (count raw-value)))
+
+                         :else raw-value)]
+             (assoc acc (keyword key) value))
+           acc))))
+   {}
+   (str/split-lines text)))
+
+(defn- load-antora-config
+  [antora-file]
+  (when-not (fs/exists? antora-file)
+    (throw (ex-info "Missing Antora config file"
+                    {:file antora-file})))
+  (let [cfg (parse-simple-yaml (slurp antora-file))]
+    (when-not (string? (:name cfg))
+      (throw (ex-info "doc/antora.yml is missing required top-level key `name`"
+                      {:file antora-file})))
+    cfg))
+
 ;; -- Public API ---------------------------------------------------------------
 
 (defn generate!
   "Generate AsciiDoc API reference pages from Clojure source.
 
   All options have smart defaults:
-    :project-root      -- default \".\"
-    :source-paths      -- default from deps.edn :paths, fallback [\"src\"]
-    :antora-start-path -- default \"doc\"
-    :github-repo       -- default from git remote (upstream > origin)
-    :git-branch        -- default from current git branch"
+    :project-root                  -- default \".\"
+    :source-paths                  -- default from deps.edn :paths, fallback [\"src\"]
+    :antora-start-path             -- default \"doc\"
+    :github-repo                   -- default from git remote (upstream > origin)
+    :git-branch                    -- default from current git branch
+    :external-api-index-paths      -- explicit paths to other projects' doc/api-index.edn files
+    :external-api-indexes          -- already-loaded API index maps
+    :fail-on-unresolved-wikilinks? -- throw for any unresolved [[...]] reference"
   [opts]
   (let [project-root (str (fs/absolutize (or (:project-root opts) ".")))
         source-paths (mapv #(str (fs/path project-root %))
                            (or (:source-paths opts)
                                (util/source-paths-from-deps-edn project-root)))
         antora-start-path (or (:antora-start-path opts) "doc")
+        antora-file (str (fs/path project-root antora-start-path "antora.yml"))
+        antora-config (load-antora-config antora-file)
         antora-module-root (str (fs/path project-root antora-start-path "modules" "ROOT"))
-        api-index-file (str (fs/path antora-module-root "pages" "api.adoc"))
+        api-page-file (str (fs/path antora-module-root "pages" "api.adoc"))
         api-dir-index-file (str (fs/path antora-module-root "pages" "api" "index.adoc"))
+        api-edn-index-file (str (fs/path project-root antora-start-path "api-index.edn"))
         pages-dir (str (fs/path antora-module-root "pages" "api"))
         partials-dir (str (fs/path antora-module-root "partials"))
+        external-api-indexes (load-external-api-indexes project-root opts)
+        xref-ctx {:external-api-indexes external-api-indexes
+                  :fail-on-unresolved-wikilinks? (:fail-on-unresolved-wikilinks? opts)}
         github-repo (or (:github-repo opts) (util/github-repo-from-remote project-root))
         git-branch (or (:git-branch opts) (util/current-git-branch project-root))]
     (assert github-repo "Could not detect :github-repo from git remotes. Pass it explicitly.")
@@ -643,7 +897,7 @@
                                             :output {:analysis
                                                      {:arglists true
                                                       :var-definitions {:meta [:no-doc :skip-wiki :arglists]}
-                                             :namespace-definitions {:meta [:no-doc :skip-wiki]}}}}})]
+                                                      :namespace-definitions {:meta [:no-doc :skip-wiki]}}}}})]
                      (:analysis result))
           raw-ns-defs (:namespace-definitions analysis)
           raw-var-defs (:var-definitions analysis)
@@ -655,7 +909,11 @@
                            (remove skip-var?)
                            (filter #(contains? kept-ns-names (:ns %)))
                            merge-var-defs)
-          vars-by-ns (group-by :ns public-vars)]
+          vars-by-ns (group-by :ns public-vars)
+          api-index (build-api-index (:name antora-config)
+                                     (:version antora-config)
+                                     kept-ns-defs
+                                     vars-by-ns)]
 
       ;; Clean up old generated files
       (when (fs/exists? pages-dir)
@@ -663,19 +921,23 @@
       (fs/create-dirs pages-dir)
       (fs/create-dirs partials-dir)
 
+      ;; Write machine-readable API index for cross-project wikilinks
+      (println "  Writing" api-edn-index-file)
+      (write-edn! api-edn-index-file api-index)
+
       ;; Write namespace pages
       (doseq [ns-def kept-ns-defs]
         (let [vars (get vars-by-ns (:name ns-def))
               slug (ns->slug (:name ns-def))
               file (str (fs/path pages-dir (str slug ".adoc")))
-              content (render-ns-page ns-def vars vars-by-ns kept-ns-defs github-repo git-branch project-root)]
+              content (render-ns-page ns-def vars vars-by-ns kept-ns-defs github-repo git-branch project-root xref-ctx)]
           (println "  Writing" file)
           (spit file content)))
 
       ;; Write API landing page
       (let [content (render-api-index-page kept-ns-defs)]
-        (println "  Writing" api-index-file)
-        (spit api-index-file content)
+        (println "  Writing" api-page-file)
+        (spit api-page-file content)
         (println "  Writing" api-dir-index-file)
         (spit api-dir-index-file content))
 

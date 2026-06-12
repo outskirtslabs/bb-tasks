@@ -6,7 +6,7 @@ Reusable [babashka](https://github.com/babashka/babashka) tasks for Outskirts La
 
 ### gen-api-docs
 
-Generates AsciiDoc API reference pages from Clojure source using clj-kondo static analysis. Produces one `.adoc` page per public namespace and a nav partial for [Antora](https://antora.org/).
+Generates AsciiDoc API reference pages from Clojure source using clj-kondo static analysis. Produces one `.adoc` page per public namespace, a machine-readable API index for cross-project links, and a nav partial for [Antora](https://antora.org/).
 
 ### sync-readme
 
@@ -70,6 +70,19 @@ The clj-kondo pod declaration is required in the consuming project's `bb.edn` --
 | `:antora-start-path` | Path to the Antora component root (e.g. `"doc"`) |
 | `:github-repo` | GitHub repo URL for source links |
 | `:git-branch` | Git branch name for source links |
+| `:external-api-index-paths` | Explicit paths to other projects' `<antora-start-path>/api-index.edn` files. Only these documented projects are eligible for cross-project `[[...]]` xrefs. |
+| `:external-api-indexes` | Already-loaded API index maps, useful for programmatic callers and tests. |
+| `:fail-on-unresolved-wikilinks?` | When true, throw for any unresolved `[[...]]`; otherwise unknown refs render as inline code. Known local/external docs targets still throw when the namespace exists but the var does not. |
+
+Cross-project Clojure wikilinks use explicit API indexes. Example:
+
+```clojure
+(gen-api/generate!
+ {:antora-start-path "doc"
+  :external-api-index-paths ["../clave/doc/api-index.edn"]})
+```
+
+With that index loaded, `[[ol.clave.certificate]]` emits an Antora xref like `xref:next@ol.clave::api/ol-clave-certificate.adoc[...]`, which Antora later turns into the correct relative HTML link.
 
 ## sync-readme options
 
@@ -118,7 +131,9 @@ sync-top-level-docs
 gen-api-docs produces (for each public namespace, excluding `:no-doc` and `:skip-wiki`):
 
 - `<antora-start-path>/modules/ROOT/pages/api/<ns-slug>.adoc` -- one page per namespace
+- `<antora-start-path>/modules/ROOT/pages/api.adoc` and `<antora-start-path>/modules/ROOT/pages/api/index.adoc` -- API landing pages
 - `<antora-start-path>/modules/ROOT/partials/api-nav.adoc` -- hierarchical nav snippet
+- `<antora-start-path>/api-index.edn` -- machine-readable namespace/page/var-anchor index for cross-project wikilinks
 
 The `pages/api/` directory is cleared before each run to remove stale pages.
 

@@ -132,3 +132,93 @@
         rendered (#'sut/process-docstring docstring 'ol.llx.ai {} [])]
     (is (str/includes? rendered "[options=\"header\"]\n|===\n| key | description\n| foo | bar\n|==="))
     (is (not (str/includes? rendered "|:----|------------:|")))))
+
+(def clave-api-index
+  {:api-index/version 1
+   :component "ol.clave"
+   :version "next"
+   :namespaces {"ol.clave.certificate"
+                {:page "api/ol-clave-certificate.adoc"
+                 :vars {"validate-solvers" "validate-solvers"}}}})
+
+(deftest process-docstring-resolves-external-api-index-wikilinks
+  (let [docstring "See [[ol.clave.certificate]] and [[ol.clave.certificate/validate-solvers]]."
+        rendered (#'sut/process-docstring
+                  docstring
+                  'ol.busker.config
+                  {}
+                  ['ol.busker.config]
+                  {:external-api-indexes [clave-api-index]})]
+    (is (= "See xref:next@ol.clave::api/ol-clave-certificate.adoc[`ol.clave.certificate`] and xref:next@ol.clave::api/ol-clave-certificate.adoc#validate-solvers[`ol.clave.certificate/validate-solvers`]."
+           rendered))))
+
+(deftest process-docstring-throws-for-missing-external-var
+  (is (thrown-with-msg?
+       clojure.lang.ExceptionInfo
+       #"Unresolved external API var wikilink"
+       (#'sut/process-docstring
+        "See [[ol.clave.certificate/nope]]."
+        'ol.busker.config
+        {}
+        ['ol.busker.config]
+        {:external-api-indexes [clave-api-index]}))))
+
+(deftest process-docstring-throws-for-missing-external-namespace-under-known-component
+  (is (thrown-with-msg?
+       clojure.lang.ExceptionInfo
+       #"Unresolved external API namespace wikilink"
+       (#'sut/process-docstring
+        "See [[ol.clave.nope]]."
+        'ol.busker.config
+        {}
+        ['ol.busker.config]
+        {:external-api-indexes [clave-api-index]}))))
+
+(deftest process-docstring-throws-for-missing-local-var-in-known-namespace
+  (is (thrown-with-msg?
+       clojure.lang.ExceptionInfo
+       #"Unresolved local API var wikilink"
+       (#'sut/process-docstring
+        "See [[ol.busker/nope]]."
+        'ol.busker.config
+        {'ol.busker [{:name 'start!}]}
+        ['ol.busker.config 'ol.busker]))))
+
+(deftest process-docstring-leaves-unregistered-wikilinks-as-code
+  (let [rendered (#'sut/process-docstring
+                  "See [[reitit.core/router]]."
+                  'ol.busker.config
+                  {}
+                  ['ol.busker.config]
+                  {:external-api-indexes [clave-api-index]})]
+    (is (= "See `reitit.core/router`." rendered))))
+
+(deftest process-docstring-can-throw-for-any-unresolved-wikilink-in-strict-mode
+  (is (thrown-with-msg?
+       clojure.lang.ExceptionInfo
+       #"Unresolved API wikilink"
+       (#'sut/process-docstring
+        "See [[reitit.core/router]]."
+        'ol.busker.config
+        {}
+        ['ol.busker.config]
+        {:external-api-indexes [clave-api-index]
+         :fail-on-unresolved-wikilinks? true}))))
+
+(deftest build-api-index-records-pages-and-var-anchors
+  (let [index (#'sut/build-api-index
+               "ol.busker"
+               "next"
+               [{:name 'ol.busker}
+                {:name 'ol.busker.config}]
+               {'ol.busker [{:name 'start!}]
+                'ol.busker.config [{:name 'parse-config} {:name 'reload?}]})]
+    (is (= {:api-index/version 1
+            :component "ol.busker"
+            :version "next"
+            :namespaces {"ol.busker" {:page "api/ol-busker.adoc"
+                                       :vars {"start!" "start-BANG-"}}
+                         "ol.busker.config" {:page "api/ol-busker-config.adoc"
+                                             :vars {"parse-config" "parse-config"
+                                                    "reload?" "reload-QMARK-"}}}}
+           index))))
