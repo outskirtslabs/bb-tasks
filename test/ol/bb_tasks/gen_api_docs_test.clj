@@ -133,6 +133,69 @@
     (is (str/includes? rendered "[options=\"header\"]\n|===\n| key | description\n| foo | bar\n|==="))
     (is (not (str/includes? rendered "|:----|------------:|")))))
 
+(deftest process-docstring-strips-a-common-indent-of-five
+  (let [docstring (str "Accepts output.\n"
+                       "  \n"
+                       "     Second paragraph.\n"
+                       "       - nested item\n"
+                       "\n"
+                       "     ## Notes\n"
+                       "     Last line.")
+        rendered (#'sut/process-docstring docstring 'ol.llx.ai {} [])]
+    (is (= (str "Accepts output.\n"
+                "\n"
+                "Second paragraph.\n"
+                "  - nested item\n"
+                "\n"
+                "==== Notes\n"
+                "Last line.")
+           rendered))))
+
+(deftest process-docstring-keeps-relative-indent-in-fenced-code
+  (let [docstring (str "Starts a server.\n\n"
+                       "     ```clojure\n"
+                       "     (start!\n"
+                       "       handler)\n"
+                       "     ```")
+        rendered (#'sut/process-docstring docstring 'ol.llx.ai {} [])]
+    (is (= "Starts a server.\n\n[source,clojure]\n----\n(start!\n  handler)\n----"
+           rendered))))
+
+(deftest process-docstring-strips-a-common-indent-of-two
+  (let [docstring (str "Starts a server.\n\n"
+                       "  Options:\n"
+                       "    :port - TCP port\n\n"
+                       "  ```clojure\n"
+                       "  (start!\n"
+                       "    handler)\n"
+                       "  ```")
+        rendered (#'sut/process-docstring docstring 'ol.llx.ai {} [])]
+    (is (= (str "Starts a server.\n\n"
+                "Options:\n"
+                "  :port - TCP port\n\n"
+                "[source,clojure]\n----\n(start!\n  handler)\n----")
+           rendered))))
+
+(deftest process-docstring-keeps-hash-lines-in-fenced-code
+  (let [docstring "Runs.\n\n  ```bash\n  # install deps\n  bb run\n  ```"
+        rendered (#'sut/process-docstring docstring 'ol.llx.ai {} [])]
+    (is (= "Runs.\n\n[source,bash]\n----\n# install deps\nbb run\n----"
+           rendered))))
+
+(deftest process-docstring-converts-an-indented-opening-fence
+  (let [docstring "Foo.\n\n  ```clojure\n  (foo)\n```"
+        rendered (#'sut/process-docstring docstring 'ol.llx.ai {} [])]
+    (is (= "Foo.\n\n[source,clojure]\n----\n  (foo)\n----"
+           rendered))))
+
+(deftest process-docstring-strips-an-indented-first-line
+  (is (= "Foo.\nbar"
+         (#'sut/process-docstring "  Foo.\n  bar" 'ol.llx.ai {} []))))
+
+(deftest process-docstring-keeps-all-indents-when-a-line-is-at-column-zero
+  (is (= "Foo.\n  bar\nbaz"
+         (#'sut/process-docstring "Foo.\n  bar\nbaz" 'ol.llx.ai {} []))))
+
 (def clave-api-index
   {:api-index/version 1
    :component "ol.clave"

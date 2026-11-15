@@ -293,10 +293,10 @@
   [s]
   (if (nil? s) ""
       (-> s
-          (str/replace #"(?m)```(\w+)\n([\s\S]*?)```"
+          (str/replace #"(?m)(?:^ *)?```(\w+)\n([\s\S]*?)```"
                        (fn [[_ lang body]]
                          (str "[source," lang "]\n----\n" (str/trimr body) "\n----")))
-          (str/replace #"(?m)```\n([\s\S]*?)```"
+          (str/replace #"(?m)(?:^ *)?```\n([\s\S]*?)```"
                        (fn [[_ body]]
                          (str "----\n" (str/trimr body) "\n----"))))))
 
@@ -481,27 +481,55 @@
          (-> s
              (str/replace #"\[\[([^\]]+)\]\]" (fn [[_ ref]] (resolve-ref ref))))))))
 
+(defn- convert-md-heading-line
+  [line]
+  (-> line
+      (str/replace #"^#### " "====== ")
+      (str/replace #"^### " "===== ")
+      (str/replace #"^## " "==== ")
+      (str/replace #"^# " "=== ")))
+
 (defn- convert-md-headings
   "Convert markdown headings (## Foo) to AsciiDoc (=== Foo).
-   Bumps heading level by 2 so ## becomes ==== (level 4) to nest under var == headings."
+   Bumps heading level by 2 so ## becomes ==== (level 4) to nest under var == headings.
+
+   Listing blocks delimited by ---- are left untouched."
   [s]
   (if (nil? s) ""
-      (-> s
-          (str/replace #"(?m)^#### " "====== ")
-          (str/replace #"(?m)^### " "===== ")
-          (str/replace #"(?m)^## " "==== ")
-          (str/replace #"(?m)^# " "=== "))))
+      (loop [[line & more :as lines] (str/split s #"\n" -1)
+             in-listing? false
+             out []]
+        (if (empty? lines)
+          (str/join "\n" out)
+          (recur more
+                 (if (= "----" line) (not in-listing?) in-listing?)
+                 (conj out (if in-listing? line (convert-md-heading-line line))))))))
+
+(defn- leading-spaces
+  [line]
+  (count (re-find #"^ *" line)))
+
+(defn- dedent-docstring
+  "Remove the leading whitespace of line 1 and the smallest common indent of lines 2..n.
+   Blank lines do not count toward the indent."
+  [s]
+  (if (nil? s) ""
+      (let [[first-line & more] (str/split s #"\n" -1)
+            indents (map leading-spaces (remove str/blank? more))
+            indent (if (seq indents) (apply min indents) 0)]
+        (str/join "\n" (cons (str/triml first-line)
+                             (map #(subs % (min indent (leading-spaces %))) more))))))
 
 (defn- process-docstring
   ([s current-ns all-vars-by-ns all-ns-names]
    (process-docstring s current-ns all-vars-by-ns all-ns-names {}))
   ([s current-ns all-vars-by-ns all-ns-names xref-ctx]
    (-> s
+       (dedent-docstring)
        (convert-fenced-code-blocks)
        (convert-md-tables)
        (convert-md-headings)
-       (resolve-var-references current-ns all-vars-by-ns all-ns-names xref-ctx)
-       (str/replace #"(?m)^  " ""))))
+       (resolve-var-references current-ns all-vars-by-ns all-ns-names xref-ctx))))
 
 ;; -- AsciiDoc rendering -------------------------------------------------------
 
