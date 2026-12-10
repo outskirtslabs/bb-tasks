@@ -23,7 +23,7 @@
    :requires ([ol.bb-tasks.datomic :as datomic])
    :task     (apply datomic/-main *command-line-args*)}
   sbom
-  {:doc      "Generate CycloneDX SBOM (sbom.json): bb sbom --help"
+  {:doc      "Generate CycloneDX SBOM in target/: bb sbom --help"
    :requires ([ol.bb-tasks.sbom :as sbom])
    :task     (apply sbom/-main *command-line-args*)}
   gen-manifest

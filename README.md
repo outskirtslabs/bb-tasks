@@ -34,7 +34,7 @@ Manages named local Datomic Pro SQLite transactors under `<data-dir>/<name>` (de
 
 ### sbom
 
-Generates a CycloneDX SBOM (`sbom.json`, or `-o -` for stdout) from `deps.edn` by invoking `com.github.sikt-no/clj-cdxgen` via `clojure -Srepro -Sdeps ... -T:cdxgen` — no `:cdxgen` alias is needed in the project's `deps.edn`. Defaults to runtime dependencies only (`:aliases []`) and populates component metadata from `[:aliases :neil :project]` when present. Pass `--aliases all` (or `--aliases :dev,:test`) to include aliases.
+Generates a CycloneDX 1.6 SBOM (`target/<name>-<version>.cdx.json`, or `-o -` for stdout) from `deps.edn` by invoking `com.github.sikt-no/clj-cdxgen` via `clojure -Srepro -Sdeps ... -T:cdxgen` — no `:cdxgen` alias is needed in the project's `deps.edn`. Defaults to runtime dependencies only (`:aliases []`), populates component metadata and SPDX license from `[:aliases :neil :project]` when present, hashes `target/<name>-<version>.jar` if already built, and normalizes CycloneDX 1.6 defects (`serialNumber`, tool version, invalid self-hashes). Pass `--all` (or `--aliases :dev,:test`) to include aliases.
 
 ## Setup
 
@@ -60,7 +60,7 @@ Add bb-tasks as a git dependency in your project's `bb.edn`:
   {:doc "Inspect dependencies: bb deps; bb deps flat; bb deps count; bb deps why DEPENDENCY"
    :task (apply deps-list/-main *command-line-args*)}
   sbom
-  {:doc "Generate CycloneDX SBOM (sbom.json): bb sbom --help"
+  {:doc "Generate CycloneDX SBOM in target/: bb sbom --help"
    :task (apply sbom/-main *command-line-args*)}
   sync-readme
   {:doc "Sync README.adoc as Antora index page"
