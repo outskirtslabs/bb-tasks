@@ -26,7 +26,7 @@ Generates `<antora-start-path>/manifest.edn` from `deps.edn` `[:aliases :neil :p
 
 ### deps
 
-Inspects a project's `deps.edn` dependency tree (`bb deps`), prints a sorted distinct list (`bb deps flat`), or traces why a dependency is included (`bb deps why <dep>`).
+Inspects a project's `deps.edn` dependency tree (`bb deps`), prints a sorted distinct list (`bb deps flat`), prints a concise runtime dependency count excluding Clojure (`bb deps count`), or traces why a dependency is included (`bb deps why <dep>`).
 
 ### datomic
 
@@ -52,7 +52,7 @@ Add bb-tasks as a git dependency in your project's `bb.edn`:
   {:doc "Run local Datomic dev transactors under ./data/<name>: bb datomic help"
    :task (apply datomic/-main *command-line-args*)}
   deps
-  {:doc "Inspect dependencies: bb deps; bb deps flat; bb deps why DEPENDENCY"
+  {:doc "Inspect dependencies: bb deps; bb deps flat; bb deps count; bb deps why DEPENDENCY"
    :task (apply deps-list/-main *command-line-args*)}
   sync-readme
   {:doc "Sync README.adoc as Antora index page"
