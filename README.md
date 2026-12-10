@@ -24,6 +24,10 @@ Prompts for a Clojars deploy token, exports `CLOJARS_USERNAME` and `CLOJARS_PASS
 
 Generates `<antora-start-path>/manifest.edn` from `deps.edn` `[:aliases :neil :project]` metadata and `doc/antora.yml`.
 
+### deps
+
+Inspects a project's `deps.edn` dependency tree (`bb deps`), prints a sorted distinct list (`bb deps flat`), or traces why a dependency is included (`bb deps why <dep>`).
+
 ## Setup
 
 Add bb-tasks as a git dependency in your project's `bb.edn`:
@@ -34,10 +38,14 @@ Add bb-tasks as a git dependency in your project's `bb.edn`:
          :git/sha "<commit-sha>"}}
  :pods {clj-kondo/clj-kondo {:version "2026.01.19"}}
  :tasks
- {:requires ([ol.bb-tasks.gen-api-docs :as gen-api]
+ {:requires ([ol.bb-tasks.deps-list :as deps-list]
+             [ol.bb-tasks.gen-api-docs :as gen-api]
              [ol.bb-tasks.gen-manifest :as gen-manifest]
              [ol.bb-tasks.publish-clojars :as publish-clojars]
              [ol.bb-tasks.sync-readme :as sync-readme])
+  deps
+  {:doc "Inspect dependencies: bb deps; bb deps flat; bb deps why DEPENDENCY"
+   :task (apply deps-list/-main *command-line-args*)}
   sync-readme
   {:doc "Sync README.adoc as Antora index page"
    :task (sync-readme/sync! {:antora-start-path "doc"})}
