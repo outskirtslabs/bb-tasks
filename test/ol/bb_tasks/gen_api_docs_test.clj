@@ -280,7 +280,7 @@
             :component "ol.busker"
             :version "next"
             :namespaces {"ol.busker" {:page "api/ol-busker.adoc"
-                                       :vars {"start!" "start-BANG-"}}
+                                      :vars {"start!" "start-BANG-"}}
                          "ol.busker.config" {:page "api/ol-busker-config.adoc"
                                              :vars {"parse-config" "parse-config"
                                                     "reload?" "reload-QMARK-"}}}}

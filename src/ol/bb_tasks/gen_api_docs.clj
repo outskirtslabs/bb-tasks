@@ -128,8 +128,8 @@
    - protocol vars with :kind :protocol and :members [...]"
   [vars]
   (let [protocol-defs (->> vars
-                            (filter protocol-var?)
-                            (remove :arglist-strs))
+                           (filter protocol-var?)
+                           (remove :arglist-strs))
         protocol-name-set (set (map :name protocol-defs))
         protocol-methods (->> vars
                               (filter protocol-var?)
@@ -746,27 +746,27 @@
 (defn- build-ns-trie [ns-defs common-prefix]
   (let [prefix-len (count common-prefix)]
     (reduce
-      (fn [trie ns-def]
-        (let [segments (ns-segments (:name ns-def))
-              suffix (vec (drop prefix-len segments))]
-          (add-to-trie trie suffix ns-def)))
-      {}
-      ns-defs)))
+     (fn [trie ns-def]
+       (let [segments (ns-segments (:name ns-def))
+             suffix (vec (drop prefix-len segments))]
+         (add-to-trie trie suffix ns-def)))
+     {}
+     ns-defs)))
 
 (defn- render-nav-tree [node depth]
   (when-let [children (seq (:children node))]
     (let [sorted-children (sort-by key children)]
       (vec
-        (mapcat
-          (fn [[segment child]]
-            (let [stars (apply str (repeat depth "*"))
-                  has-ns? (:ns-def child)
-                  entry (if has-ns?
-                          (let [slug (ns->slug (:name (:ns-def child)))]
-                            (str stars " xref:api/" slug ".adoc[" segment "]"))
-                          (str stars " " segment))]
-              (cons entry (render-nav-tree child (inc depth)))))
-          sorted-children)))))
+       (mapcat
+        (fn [[segment child]]
+          (let [stars (apply str (repeat depth "*"))
+                has-ns? (:ns-def child)
+                entry (if has-ns?
+                        (let [slug (ns->slug (:name (:ns-def child)))]
+                          (str stars " xref:api/" slug ".adoc[" segment "]"))
+                        (str stars " " segment))]
+            (cons entry (render-nav-tree child (inc depth)))))
+        sorted-children)))))
 
 (defn- namespace-nav-lines [kept-ns-defs]
   (if (empty? kept-ns-defs)
@@ -920,18 +920,18 @@
     (println "Analyzing" (str/join ", " source-paths) "...")
 
     (let [analysis (let [result (clj-kondo/run!
-                                  {:lint source-paths
-                                   :config {:skip-comments true
-                                            :output {:analysis
-                                                     {:arglists true
-                                                      :var-definitions {:meta [:no-doc :skip-wiki :arglists]}
-                                                      :namespace-definitions {:meta [:no-doc :skip-wiki]}}}}})]
+                                 {:lint source-paths
+                                  :config {:skip-comments true
+                                           :output {:analysis
+                                                    {:arglists true
+                                                     :var-definitions {:meta [:no-doc :skip-wiki :arglists]}
+                                                     :namespace-definitions {:meta [:no-doc :skip-wiki]}}}}})]
                      (:analysis result))
           raw-ns-defs (:namespace-definitions analysis)
           raw-var-defs (:var-definitions analysis)
           kept-ns-defs (->> raw-ns-defs
-                             (remove skip-ns?)
-                             merge-ns-defs)
+                            (remove skip-ns?)
+                            merge-ns-defs)
           kept-ns-names (set (map :name kept-ns-defs))
           public-vars (->> raw-var-defs
                            (remove skip-var?)

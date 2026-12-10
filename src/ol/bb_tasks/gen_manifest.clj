@@ -14,35 +14,35 @@
   This intentionally ignores nested structures (like nav lists)."
   [text]
   (reduce
-    (fn [acc raw-line]
-      (let [line (str/trim raw-line)]
-        (cond
-          (or (str/blank? line)
-              (str/starts-with? line "#")
-              (str/starts-with? line "---"))
-          acc
+   (fn [acc raw-line]
+     (let [line (str/trim raw-line)]
+       (cond
+         (or (str/blank? line)
+             (str/starts-with? line "#")
+             (str/starts-with? line "---"))
+         acc
 
-          :else
-          (if-let [[_ key raw-value] (re-matches #"([A-Za-z0-9_-]+):\s*(.*)" line)]
-            (let [value (cond
-                          (or (= raw-value "true") (= raw-value "false"))
-                          (= raw-value "true")
+         :else
+         (if-let [[_ key raw-value] (re-matches #"([A-Za-z0-9_-]+):\s*(.*)" line)]
+           (let [value (cond
+                         (or (= raw-value "true") (= raw-value "false"))
+                         (= raw-value "true")
 
-                          (and (str/starts-with? raw-value "'")
-                               (str/ends-with? raw-value "'")
-                               (>= (count raw-value) 2))
-                          (subs raw-value 1 (dec (count raw-value)))
+                         (and (str/starts-with? raw-value "'")
+                              (str/ends-with? raw-value "'")
+                              (>= (count raw-value) 2))
+                         (subs raw-value 1 (dec (count raw-value)))
 
-                          (and (str/starts-with? raw-value "\"")
-                               (str/ends-with? raw-value "\"")
-                               (>= (count raw-value) 2))
-                          (subs raw-value 1 (dec (count raw-value)))
+                         (and (str/starts-with? raw-value "\"")
+                              (str/ends-with? raw-value "\"")
+                              (>= (count raw-value) 2))
+                         (subs raw-value 1 (dec (count raw-value)))
 
-                          :else raw-value)]
-              (assoc acc (keyword key) value))
-            acc))))
-    {}
-    (str/split-lines text)))
+                         :else raw-value)]
+             (assoc acc (keyword key) value))
+           acc))))
+   {}
+   (str/split-lines text)))
 
 (defn- ensure!
   [pred message data]

@@ -1,34 +1,85 @@
 {:paths ["src"]
- :deps {local/deps {:local/root "."}}
- :pods {clj-kondo/clj-kondo {:version "2026.01.19"}}
+ :deps  {local/deps {:local/root "."}}
+ :pods  {clj-kondo/clj-kondo {:version "2026.01.19"}}
  :tasks
- {gen-api-docs
-  {:doc "Generate AsciiDoc API docs. Pass EDN opts string as argument."
+ {:requires ([babashka.tasks :refer [shell]])
+  :init     (def paths ["src" "test"])
+
+  test
+  {:doc         "Run all unit tests in Babashka"
+   :extra-paths ["test"]
+   :requires    ([clojure.test :as t]
+                 [ol.bb-tasks.datomic-test]
+                 [ol.bb-tasks.deps-list-test]
+                 [ol.bb-tasks.gen-api-docs-test]
+                 [ol.bb-tasks.publish-clojars-test]
+                 [ol.bb-tasks.sbom-test])
+   :task        (let [{:keys [fail error]}
+                      (t/run-tests 'ol.bb-tasks.datomic-test
+                                   'ol.bb-tasks.deps-list-test
+                                   'ol.bb-tasks.gen-api-docs-test
+                                   'ol.bb-tasks.publish-clojars-test
+                                   'ol.bb-tasks.sbom-test)]
+                  (when (pos? (+ fail error))
+                    (System/exit 1)))}
+
+  fmt
+  {:doc  "Format code with cljfmt"
+   :task (apply shell "cljfmt --quiet -v fix" (if (seq *command-line-args*) *command-line-args* paths))}
+
+  fmt:check
+  {:doc  "Check code formatting without making changes"
+   :task (apply shell "cljfmt check" paths)}
+
+  lint
+  {:doc  "Lint code with clj-kondo"
+   :task (if (seq *command-line-args*)
+           (apply shell "clj-kondo" "--lint" *command-line-args*)
+           (apply shell "clj-kondo --lint" paths))}
+
+  qa
+  {:doc     "Run full quality assurance: format, lint, and test"
+   :depends [fmt lint test]}
+
+  ci
+  {:doc     "Run CI checks: test, format check, and lint"
+   :depends [test fmt:check lint]}
+
+  gen-api-docs
+  {:doc  "Generate AsciiDoc API docs. Pass EDN opts string as argument."
    :task ol.bb-tasks.gen-api-docs/-main}
+
   sync-readme
-  {:doc "Sync README.adoc as Antora index page. Pass EDN opts string as argument."
+  {:doc  "Sync README.adoc as Antora index page. Pass EDN opts string as argument."
    :task ol.bb-tasks.sync-readme/-main}
+
   sync-top-level-docs
-  {:doc "Sync top-level AsciiDoc docs (README/CHANGELOG/CONTRIBUTING/SECURITY) into Antora pages. Pass EDN opts string as argument."
+  {:doc  "Sync top-level AsciiDoc docs (README/CHANGELOG/CONTRIBUTING/SECURITY) into Antora pages. Pass EDN opts string as argument."
    :task ol.bb-tasks.sync-readme/-main}
+
   publish-clojars
-  {:doc "Prompt for a Clojars token and run clojure -T:build deploy. Pass EDN opts string as argument."
+  {:doc  "Prompt for a Clojars token and run clojure -T:build deploy. Pass EDN opts string as argument."
    :task ol.bb-tasks.publish-clojars/-main}
+
   deps
   {:doc      "Inspect dependencies: bb deps; bb deps flat; bb deps count; bb deps why DEPENDENCY"
    :requires ([ol.bb-tasks.deps-list :as deps-list])
    :task     (apply deps-list/-main *command-line-args*)}
+
   datomic
   {:doc      "Run local Datomic dev transactors under ./data/<name>: bb datomic help"
    :requires ([ol.bb-tasks.datomic :as datomic])
    :task     (apply datomic/-main *command-line-args*)}
+
   sbom
   {:doc      "Generate CycloneDX SBOM in target/: bb sbom --help"
    :requires ([ol.bb-tasks.sbom :as sbom])
    :task     (apply sbom/-main *command-line-args*)}
+
   gen-manifest
-  {:doc "Generate doc/manifest.edn from deps.edn and antora.yml metadata. Pass EDN opts string as argument."
+  {:doc  "Generate doc/manifest.edn from deps.edn and antora.yml metadata. Pass EDN opts string as argument."
    :task ol.bb-tasks.gen-manifest/-main}
+
   gen-docs
-  {:doc "Generate all Antora docs (sync-readme + gen-api-docs + gen-manifest). Pass EDN opts string as argument."
+  {:doc  "Generate all Antora docs (sync-readme + gen-api-docs + gen-manifest). Pass EDN opts string as argument."
    :task ol.bb-tasks.gen-docs/-main}}}
