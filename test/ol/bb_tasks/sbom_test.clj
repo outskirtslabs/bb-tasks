@@ -91,5 +91,8 @@
         (is (= :all (:aliases @seen)))
         (is (= [:dev] (:exclude-aliases @seen)))
 
+        (is (= 0 (sut/dispatch! ["--aliases" ":dev"])))
+        (is (= [:dev] (:aliases @seen)))
+
         (is (= 0 (sut/dispatch! ["--all"])))
         (is (= :all (:aliases @seen)))))))

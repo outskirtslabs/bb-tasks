@@ -150,7 +150,10 @@
           (is (= {:aliases []} @seen-opts))
           (is (= "5 dependencies (2 direct, 3 transitive)\n" out))))
 
-      (testing "--aliases forwards aliases to fetch-tree!"
+      (testing "--aliases forwards single keyword or comma-separated aliases to fetch-tree!"
+        (let [out (with-out-str (is (= 0 (sut/inspect! ["count" "--aliases" ":dev"]))))]
+          (is (= {:aliases [:dev]} @seen-opts))
+          (is (= "2 dependencies (1 direct, 1 transitive)\n" out)))
         (let [out (with-out-str (is (= 0 (sut/inspect! ["count" "--aliases" ":dev,:test"]))))]
           (is (= {:aliases [:dev :test]} @seen-opts))
           (is (= "2 dependencies (1 direct, 1 transitive)\n" out))))

@@ -16,9 +16,11 @@
    :all             {:alias  :a
                      :coerce :boolean
                      :desc   "Include all aliases (same as --aliases all)"}
-   :aliases         {:alias :A
-                     :desc  "Comma-separated deps aliases to include, or 'all' (default: runtime only)"}
-   :exclude-aliases {:desc "Comma-separated aliases to exclude (with --aliases all)"}
+   :aliases         {:alias  :A
+                     :coerce :string
+                     :desc   "Comma-separated deps aliases to include, or 'all' (default: runtime only)"}
+   :exclude-aliases {:coerce :string
+                     :desc   "Comma-separated aliases to exclude (with --aliases all)"}
    :deps-file       {:desc "Path to deps.edn (default: deps.edn)"}
    :group           {:desc "Override component group"}
    :name            {:desc "Override component name"}

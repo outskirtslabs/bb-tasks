@@ -17,8 +17,9 @@
   {:all             {:alias  :a
                      :coerce :boolean
                      :desc   "Include all aliases from deps.edn"}
-   :aliases         {:alias :A
-                     :desc  "Comma-separated aliases to include (e.g. :dev,:test)"}
+   :aliases         {:alias  :A
+                     :coerce :string
+                     :desc   "Comma-separated aliases to include (e.g. :dev,:test)"}
    :include-clojure {:coerce :boolean
                      :desc   "Include org.clojure/clojure and bundled spec deps in `count`"}
    :help            {:alias  :h
@@ -114,12 +115,16 @@
 
 (defn- parse-aliases
   [s]
-  (when (and s (not (str/blank? s)))
-    (->> (str/split s #",")
-         (map str/trim)
-         (remove str/blank?)
-         (mapv (fn [a]
-                 (keyword (if (str/starts-with? a ":") (subs a 1) a)))))))
+  (let [s (cond
+            (keyword? s) (name s)
+            (string? s)  s
+            :else        nil)]
+    (when (and s (not (str/blank? s)))
+      (->> (str/split s #",")
+           (map str/trim)
+           (remove str/blank?)
+           (mapv (fn [a]
+                   (keyword (if (str/starts-with? a ":") (subs a 1) a))))))))
 
 (defn all-alias-spec
   "Inspects `deps.edn` under `project-root` (default `\".\"`) and returns
