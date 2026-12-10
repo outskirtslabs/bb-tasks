@@ -18,6 +18,10 @@
   {:doc      "Inspect dependencies: bb deps; bb deps flat; bb deps why DEPENDENCY"
    :requires ([ol.bb-tasks.deps-list :as deps-list])
    :task     (apply deps-list/-main *command-line-args*)}
+  datomic
+  {:doc      "Run local Datomic dev transactors under ./data/<name>: bb datomic help"
+   :requires ([ol.bb-tasks.datomic :as datomic])
+   :task     (apply datomic/-main *command-line-args*)}
   gen-manifest
   {:doc "Generate doc/manifest.edn from deps.edn and antora.yml metadata. Pass EDN opts string as argument."
    :task ol.bb-tasks.gen-manifest/-main}

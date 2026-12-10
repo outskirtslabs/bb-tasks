@@ -28,6 +28,10 @@ Generates `<antora-start-path>/manifest.edn` from `deps.edn` `[:aliases :neil :p
 
 Inspects a project's `deps.edn` dependency tree (`bb deps`), prints a sorted distinct list (`bb deps flat`), or traces why a dependency is included (`bb deps why <dep>`).
 
+### datomic
+
+Manages named local Datomic Pro SQLite transactors under `<data-dir>/<name>` (default `./data`). Assumes `datomic-transactor`, `datomic-run`, `datomic-console`, and `sqlite3` are on `PATH`. Pass `{:data-dir "..."}` to `datomic/-main` (or `--data-dir` on the CLI) to override the root directory.
+
 ## Setup
 
 Add bb-tasks as a git dependency in your project's `bb.edn`:
@@ -38,11 +42,15 @@ Add bb-tasks as a git dependency in your project's `bb.edn`:
          :git/sha "<commit-sha>"}}
  :pods {clj-kondo/clj-kondo {:version "2026.01.19"}}
  :tasks
- {:requires ([ol.bb-tasks.deps-list :as deps-list]
+ {:requires ([ol.bb-tasks.datomic :as datomic]
+             [ol.bb-tasks.deps-list :as deps-list]
              [ol.bb-tasks.gen-api-docs :as gen-api]
              [ol.bb-tasks.gen-manifest :as gen-manifest]
              [ol.bb-tasks.publish-clojars :as publish-clojars]
              [ol.bb-tasks.sync-readme :as sync-readme])
+  datomic
+  {:doc "Run local Datomic dev transactors under ./data/<name>: bb datomic help"
+   :task (apply datomic/-main *command-line-args*)}
   deps
   {:doc "Inspect dependencies: bb deps; bb deps flat; bb deps why DEPENDENCY"
    :task (apply deps-list/-main *command-line-args*)}
