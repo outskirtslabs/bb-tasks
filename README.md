@@ -32,6 +32,10 @@ Inspects a project's `deps.edn` dependency tree (`bb deps`), prints a sorted dis
 
 Manages named local Datomic Pro SQLite transactors under `<data-dir>/<name>` (default `./data`). Assumes `datomic-transactor`, `datomic-run`, `datomic-console`, and `sqlite3` are on `PATH`. Pass `{:data-dir "..."}` to `datomic/-main` (or `--data-dir` on the CLI) to override the root directory.
 
+### sbom
+
+Generates a CycloneDX SBOM (`sbom.json`, or `-o -` for stdout) from `deps.edn` by invoking `com.github.sikt-no/clj-cdxgen` via `clojure -Srepro -Sdeps ... -T:cdxgen` — no `:cdxgen` alias is needed in the project's `deps.edn`. Defaults to runtime dependencies only (`:aliases []`) and populates component metadata from `[:aliases :neil :project]` when present. Pass `--aliases all` (or `--aliases :dev,:test`) to include aliases.
+
 ## Setup
 
 Add bb-tasks as a git dependency in your project's `bb.edn`:
@@ -47,6 +51,7 @@ Add bb-tasks as a git dependency in your project's `bb.edn`:
              [ol.bb-tasks.gen-api-docs :as gen-api]
              [ol.bb-tasks.gen-manifest :as gen-manifest]
              [ol.bb-tasks.publish-clojars :as publish-clojars]
+             [ol.bb-tasks.sbom :as sbom]
              [ol.bb-tasks.sync-readme :as sync-readme])
   datomic
   {:doc "Run local Datomic dev transactors under ./data/<name>: bb datomic help"
@@ -54,6 +59,9 @@ Add bb-tasks as a git dependency in your project's `bb.edn`:
   deps
   {:doc "Inspect dependencies: bb deps; bb deps flat; bb deps count; bb deps why DEPENDENCY"
    :task (apply deps-list/-main *command-line-args*)}
+  sbom
+  {:doc "Generate CycloneDX SBOM (sbom.json): bb sbom --help"
+   :task (apply sbom/-main *command-line-args*)}
   sync-readme
   {:doc "Sync README.adoc as Antora index page"
    :task (sync-readme/sync! {:antora-start-path "doc"})}

@@ -22,6 +22,10 @@
   {:doc      "Run local Datomic dev transactors under ./data/<name>: bb datomic help"
    :requires ([ol.bb-tasks.datomic :as datomic])
    :task     (apply datomic/-main *command-line-args*)}
+  sbom
+  {:doc      "Generate CycloneDX SBOM (sbom.json): bb sbom --help"
+   :requires ([ol.bb-tasks.sbom :as sbom])
+   :task     (apply sbom/-main *command-line-args*)}
   gen-manifest
   {:doc "Generate doc/manifest.edn from deps.edn and antora.yml metadata. Pass EDN opts string as argument."
    :task ol.bb-tasks.gen-manifest/-main}
