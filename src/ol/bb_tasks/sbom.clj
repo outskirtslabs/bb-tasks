@@ -13,7 +13,11 @@
 (def ^:private cli-spec
   {:out             {:alias :o
                      :desc  "Output file path, or '-' for stdout (default: sbom.json)"}
-   :aliases         {:desc "Comma-separated deps aliases to include, or 'all' (default: runtime only)"}
+   :all             {:alias  :a
+                     :coerce :boolean
+                     :desc   "Include all aliases (same as --aliases all)"}
+   :aliases         {:alias :A
+                     :desc  "Comma-separated deps aliases to include, or 'all' (default: runtime only)"}
    :exclude-aliases {:desc "Comma-separated aliases to exclude (with --aliases all)"}
    :deps-file       {:desc "Path to deps.edn (default: deps.edn)"}
    :group           {:desc "Override component group"}
@@ -141,7 +145,7 @@
   (println)
   (println "Options:")
   (println (cli/format-opts {:spec  cli-spec
-                             :order [:out :aliases :exclude-aliases :deps-file
+                             :order [:out :all :aliases :exclude-aliases :deps-file
                                      :group :name :version :type :purl :pretty :help]})))
 
 (defn generate!
@@ -175,6 +179,13 @@
        (:help parsed)
        (do (print-help) 0)
 
+       (and (:all parsed) (contains? parsed :aliases))
+       (do
+         (binding [*out* *err*]
+           (println "Error: Cannot combine --all and --aliases")
+           (println "Run `bb sbom --help` for usage."))
+         1)
+
        :else
        (let [opts (cond-> (merge {:out-file "sbom.json"
                                   :aliases  []
@@ -182,6 +193,7 @@
                                  default-opts)
                     (contains? parsed :out)             (assoc :out-file (:out parsed))
                     (contains? parsed :deps-file)       (assoc :deps-file (:deps-file parsed))
+                    (:all parsed)                       (assoc :aliases :all)
                     (contains? parsed :aliases)         (assoc :aliases (parse-alias-list (:aliases parsed)))
                     (contains? parsed :exclude-aliases) (assoc :exclude-aliases (parse-alias-list (:exclude-aliases parsed)))
                     (contains? parsed :group)           (assoc :group (:group parsed))

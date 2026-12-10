@@ -26,7 +26,7 @@ Generates `<antora-start-path>/manifest.edn` from `deps.edn` `[:aliases :neil :p
 
 ### deps
 
-Inspects a project's `deps.edn` dependency tree (`bb deps`), prints a sorted distinct list (`bb deps flat`), prints a concise runtime dependency count excluding Clojure (`bb deps count`), or traces why a dependency is included (`bb deps why <dep>`).
+Inspects a project's `deps.edn` runtime dependencies by default: tree (`bb deps`), sorted distinct list (`bb deps flat`), concise count excluding Clojure (`bb deps count`), or why-chain (`bb deps why <dep>`). Pass `--all` to include all aliases or `--aliases :dev,:test` for specific aliases.
 
 ### datomic
 
